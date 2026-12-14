@@ -23,16 +23,17 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Flutter
+      - name: Setup Flutter (pinned compatible version)
         uses: subosito/flutter-action@v2
         with:
-          channel: stable
+          flutter-version: '3.24.5'
           cache: true
 
       - name: Extract project ZIP
         shell: bash
         run: |
           set -euo pipefail
+
           ZIP_FILE="$(find . -maxdepth 1 -type f -iname '*.zip' -print -quit)"
           if [ -z "$ZIP_FILE" ]; then
             echo "ERROR: Project ZIP not found in repository root."
@@ -41,55 +42,35 @@ jobs:
 
           mkdir -p extracted
           unzip -q "$ZIP_FILE" -d extracted
+
           PUBSPEC="$(find extracted -type f -name pubspec.yaml -print -quit)"
           if [ -z "$PUBSPEC" ]; then
-            echo "ERROR: pubspec.yaml not found inside the ZIP."
+            echo "ERROR: pubspec.yaml not found in the ZIP."
             exit 1
           fi
 
           PROJECT_DIR="$(dirname "$PUBSPEC")"
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          echo "Flutter project: $PROJECT_DIR"
+          echo "Project directory: $PROJECT_DIR"
 
-      - name: Locate Flutter SDK and configure Android Gradle
+      - name: Configure compatible Android Gradle files
         shell: bash
         run: |
           set -euo pipefail
 
-          flutter --version
-          flutter doctor -v 2>&1 | tee "$RUNNER_TEMP/flutter-doctor.txt"
+          FLUTTER_ROOT="$(dirname "$(dirname "$(readlink -f "$(command -v flutter)")")")"
+          FLUTTER_GRADLE="$FLUTTER_ROOT/packages/flutter_tools/gradle"
 
-          FLUTTER_ROOT="${FLUTTER_ROOT:-}"
-          if [ -z "$FLUTTER_ROOT" ]; then
-            FLUTTER_ROOT="$(python3 - <<'PY'
-          import os
-          import re
-          from pathlib import Path
-
-          report = Path(os.environ["RUNNER_TEMP"]) / "flutter-doctor.txt"
-          text = report.read_text(errors="replace")
-          match = re.search(r"^Flutter version .*? at (.+)$", text, re.MULTILINE)
-          if match:
-              print(match.group(1).strip())
-          PY
-          )"
-          fi
-
-          if [ -z "$FLUTTER_ROOT" ] || [ ! -d "$FLUTTER_ROOT/packages/flutter_tools/gradle" ]; then
-            echo "ERROR: Could not locate Flutter's Gradle plugin directory."
-            echo "FLUTTER_ROOT detected as: '$FLUTTER_ROOT'"
-            echo "Flutter executable: $(command -v flutter)"
+          if [ ! -f "$FLUTTER_GRADLE/build.gradle" ]; then
+            echo "ERROR: Flutter Gradle plugin was not found at $FLUTTER_GRADLE"
             exit 1
           fi
 
-          echo "Using Flutter SDK: $FLUTTER_ROOT"
-          echo "Flutter Gradle plugin directory:"
-          ls -la "$FLUTTER_ROOT/packages/flutter_tools/gradle"
+          mkdir -p "$PROJECT_DIR/android/gradle/wrapper"
 
-          mkdir -p "$PROJECT_DIR/android"
           cat > "$PROJECT_DIR/android/settings.gradle" <<EOF
           pluginManagement {
-              includeBuild("${FLUTTER_ROOT}/packages/flutter_tools/gradle")
+              includeBuild("${FLUTTER_GRADLE}")
               repositories {
                   google()
                   mavenCentral()
@@ -106,22 +87,22 @@ jobs:
           include ":app"
           EOF
 
-          echo "Updated settings.gradle:"
-          cat "$PROJECT_DIR/android/settings.gradle"
+          cat > "$PROJECT_DIR/android/gradle/wrapper/gradle-wrapper.properties" <<'EOF'
+          distributionBase=GRADLE_USER_HOME
+          distributionPath=wrapper/dists
+          distributionUrl=https\://services.gradle.org/distributions/gradle-8.7-all.zip
+          zipStoreBase=GRADLE_USER_HOME
+          zipStorePath=wrapper/dists
+          EOF
 
-      - name: Set compatible Gradle version
-        shell: bash
-        run: |
-          set -euo pipefail
-          WRAPPER="$PROJECT_DIR/android/gradle/wrapper/gradle-wrapper.properties"
-          if [ ! -f "$WRAPPER" ]; then
-            echo "ERROR: gradle-wrapper.properties not found."
-            exit 1
-          fi
-          sed -i 's#^distributionUrl=.*#distributionUrl=https\\://services.gradle.org/distributions/gradle-8.10.2-all.zip#' "$WRAPPER"
-          cat "$WRAPPER"
+          echo "Flutter version:"
+          flutter --version
+          echo "Gradle wrapper:"
+          cat "$PROJECT_DIR/android/gradle/wrapper/gradle-wrapper.properties"
+          echo "Flutter Gradle plugin:"
+          ls -la "$FLUTTER_GRADLE"
 
-      - name: Install Flutter dependencies
+      - name: Install dependencies
         shell: bash
         run: |
           set -euo pipefail
@@ -133,9 +114,9 @@ jobs:
         run: |
           set -euo pipefail
           cd "$PROJECT_DIR"
-          flutter build apk --release --android-skip-build-dependency-validation
+          flutter build apk --release
           APK="build/app/outputs/flutter-apk/app-release.apk"
-          test -f "$APK"
+          test -s "$APK"
           cp "$APK" "$GITHUB_WORKSPACE/Masari-App.apk"
 
       - name: Upload APK
