@@ -1,3 +1,4 @@
+
 name: Build Masari App APK
 
 on:
@@ -27,96 +28,54 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: stable
-          cache: true
 
-      - name: Extract Flutter project ZIP
-        shell: bash
+      - name: Extract project ZIP
         run: |
-          set -euo pipefail
+          set -e
+          ZIP_FILE=$(find . -maxdepth 1 -iname '*.zip' -print -quit)
 
-          ZIP_FILE="$(find . -maxdepth 1 -type f -iname '*.zip' -print -quit)"
           if [ -z "$ZIP_FILE" ]; then
-            echo "ERROR: No project ZIP file found in repository root."
+            echo "Project ZIP not found"
             exit 1
           fi
 
           mkdir -p extracted
           unzip -q "$ZIP_FILE" -d extracted
 
-          PUBSPEC="$(find extracted -type f -name pubspec.yaml -print -quit)"
+          PUBSPEC=$(find extracted -name pubspec.yaml -print -quit)
+
           if [ -z "$PUBSPEC" ]; then
-            echo "ERROR: pubspec.yaml was not found inside the ZIP."
+            echo "pubspec.yaml not found"
             exit 1
           fi
 
-          PROJECT_DIR="$(dirname "$PUBSPEC")"
+          PROJECT_DIR=$(dirname "$PUBSPEC")
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          echo "Flutter project found at: $PROJECT_DIR"
 
-      - name: Configure Android Gradle for Flutter
-        shell: bash
+      - name: Upgrade Gradle Wrapper
         run: |
-          set -euo pipefail
+          set -e
 
-          FLUTTER_BIN="$(readlink -f "$(command -v flutter)")"
-          FLUTTER_ROOT="$(dirname "$(dirname "$FLUTTER_BIN")")"
+          WRAPPER="$PROJECT_DIR/android/gradle/wrapper/gradle-wrapper.properties"
 
-          SETTINGS_FILE="$PROJECT_DIR/android/settings.gradle"
-          if [ ! -d "$PROJECT_DIR/android" ]; then
-            echo "ERROR: Android folder not found in the Flutter project."
+          if [ ! -f "$WRAPPER" ]; then
+            echo "Gradle wrapper not found"
             exit 1
           fi
 
-          mkdir -p "$PROJECT_DIR/android"
+          sed -i 's#^distributionUrl=.*#distributionUrl=https\\://services.gradle.org/distributions/gradle-8.10.2-all.zip#' "$WRAPPER"
 
-          cat > "$SETTINGS_FILE" <<EOF
-          pluginManagement {
-              includeBuild("${FLUTTER_ROOT}/packages/flutter_tools/gradle")
-              repositories {
-                  google()
-                  mavenCentral()
-                  gradlePluginPortal()
-              }
-          }
+          cat "$WRAPPER"
 
-          plugins {
-              id "dev.flutter.flutter-plugin-loader" version "1.0.0"
-              id "com.android.application" version "8.6.1" apply false
-              id "org.jetbrains.kotlin.android" version "2.1.0" apply false
-          }
-
-          include ":app"
-          EOF
-
-          echo "Updated: $SETTINGS_FILE"
-          echo "Flutter SDK: $FLUTTER_ROOT"
-
-      - name: Setup Android Gradle wrapper
-        shell: bash
+      - name: Install dependencies
         run: |
-          set -euo pipefail
-          cd "$PROJECT_DIR"
-
-          if [ ! -f android/gradlew ]; then
-            echo "No Gradle wrapper script found; Flutter will generate/use its Android Gradle setup."
-          else
-            chmod +x android/gradlew
-          fi
-
-      - name: Install Flutter dependencies
-        shell: bash
-        run: |
-          set -euo pipefail
           cd "$PROJECT_DIR"
           flutter pub get
 
-      - name: Build release APK
-        shell: bash
+      - name: Build APK
         run: |
-          set -euo pipefail
           cd "$PROJECT_DIR"
           flutter build apk --release
-          test -f build/app/outputs/flutter-apk/app-release.apk
           cp build/app/outputs/flutter-apk/app-release.apk "$GITHUB_WORKSPACE/Masari-App.apk"
 
       - name: Upload APK
@@ -125,4 +84,4 @@ jobs:
           name: Masari-App-APK
           path: Masari-App.apk
           if-no-files-found: error
-          retention-days: 14
+          
