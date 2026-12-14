@@ -17,16 +17,16 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Java
+      - name: Setup Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: "17"
 
-      - name: Setup Flutter (pinned compatible version)
+      - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.24.5'
+          flutter-version: "3.24.5"
           cache: true
 
       - name: Extract project ZIP
@@ -36,7 +36,7 @@ jobs:
 
           ZIP_FILE="$(find . -maxdepth 1 -type f -iname '*.zip' -print -quit)"
           if [ -z "$ZIP_FILE" ]; then
-            echo "ERROR: Project ZIP not found in repository root."
+            echo "ERROR: No ZIP file found in the repository root."
             exit 1
           fi
 
@@ -45,7 +45,7 @@ jobs:
 
           PUBSPEC="$(find extracted -type f -name pubspec.yaml -print -quit)"
           if [ -z "$PUBSPEC" ]; then
-            echo "ERROR: pubspec.yaml not found in the ZIP."
+            echo "ERROR: pubspec.yaml was not found inside the ZIP."
             exit 1
           fi
 
@@ -53,16 +53,29 @@ jobs:
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
           echo "Project directory: $PROJECT_DIR"
 
-      - name: Configure compatible Android Gradle files
+      - name: Locate Flutter SDK and configure Gradle
         shell: bash
         run: |
           set -euo pipefail
 
-          FLUTTER_ROOT="$(dirname "$(dirname "$(readlink -f "$(command -v flutter)")")")"
+          echo "Flutter executable:"
+          command -v flutter
+          flutter --version
+
+          FLUTTER_BIN="$(python3 -c 'import os,shutil; print(os.path.realpath(shutil.which("flutter")))' )"
+          FLUTTER_ROOT="$(dirname "$(dirname "$FLUTTER_BIN")")"
           FLUTTER_GRADLE="$FLUTTER_ROOT/packages/flutter_tools/gradle"
 
-          if [ ! -f "$FLUTTER_GRADLE/build.gradle" ]; then
-            echo "ERROR: Flutter Gradle plugin was not found at $FLUTTER_GRADLE"
+          echo "Resolved Flutter executable: $FLUTTER_BIN"
+          echo "Resolved Flutter SDK root: $FLUTTER_ROOT"
+          echo "Expected Gradle plugin directory: $FLUTTER_GRADLE"
+
+          if [ ! -d "$FLUTTER_GRADLE" ]; then
+            echo "ERROR: Flutter Gradle plugin directory does not exist."
+            echo "Contents of Flutter SDK root:"
+            ls -la "$FLUTTER_ROOT" || true
+            echo "Contents of packages directory:"
+            ls -la "$FLUTTER_ROOT/packages" || true
             exit 1
           fi
 
@@ -95,14 +108,12 @@ jobs:
           zipStorePath=wrapper/dists
           EOF
 
-          echo "Flutter version:"
-          flutter --version
-          echo "Gradle wrapper:"
-          cat "$PROJECT_DIR/android/gradle/wrapper/gradle-wrapper.properties"
-          echo "Flutter Gradle plugin:"
+          echo "Flutter Gradle plugin directory verified."
           ls -la "$FLUTTER_GRADLE"
+          echo "Generated settings.gradle:"
+          cat "$PROJECT_DIR/android/settings.gradle"
 
-      - name: Install dependencies
+      - name: Install Flutter dependencies
         shell: bash
         run: |
           set -euo pipefail
