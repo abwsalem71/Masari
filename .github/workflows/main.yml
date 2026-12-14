@@ -32,31 +32,112 @@ jobs:
       - name: Extract project ZIP
         run: |
           set -e
+
           ZIP_FILE=$(find . -maxdepth 1 -iname '*.zip' -print -quit)
+
           if [ -z "$ZIP_FILE" ]; then
             echo "Project ZIP not found"
             exit 1
           fi
+
           mkdir -p extracted
           unzip -q "$ZIP_FILE" -d extracted
+
           PUBSPEC=$(find extracted -name pubspec.yaml -print -quit)
+
           if [ -z "$PUBSPEC" ]; then
             echo "pubspec.yaml not found"
             exit 1
           fi
+
           PROJECT_DIR=$(dirname "$PUBSPEC")
+
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+          echo "Project found: $PROJECT_DIR"
+
+      - name: Fix Flutter Gradle Plugin
+        run: |
+          set -e
+
+          FLUTTER_BIN=$(readlink -f "$(command -v flutter)")
+          FLUTTER_ROOT=$(dirname "$(dirname "$FLUTTER_BIN")")
+
+          export FLUTTER_ROOT
+          export PROJECT_DIR
+
+          SETTINGS="$PROJECT_DIR/android/settings.gradle"
+
+          if [ ! -f "$SETTINGS" ]; then
+            echo "Android settings.gradle not found"
+            exit 1
+          fi
+
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          settings = Path(os.environ["PROJECT_DIR"]) / "android" / "settings.gradle"
+
+          flutter_root = os.environ["FLUTTER_ROOT"].replace("\\", "/")
+
+          content = settings.read_text()
+
+          include_line = (
+              f'    includeBuild("{flutter_root}/packages/flutter_tools/gradle")'
+          )
+
+          if "packages/flutter_tools/gradle" not in content:
+
+              match = re.search(
+                  r'(?m)^(\s*)pluginManagement\s*\{',
+                  content
+              )
+
+              if match:
+                  position = match.end()
+                  content = (
+                      content[:position]
+                      + "\n"
+                      + include_line
+                      + content[position:]
+                  )
+              else:
+                  plugin_block = f'''pluginManagement {{
+              includeBuild("{flutter_root}/packages/flutter_tools/gradle")
+              repositories {{
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }}
+          }}
+
+          '''
+                  content = plugin_block + content
+
+              settings.write_text(content)
+
+          print("Flutter Gradle plugin configured successfully")
+          PY
+
+          echo "Gradle configuration completed"
 
       - name: Install dependencies
         run: |
+          set -e
           cd "$PROJECT_DIR"
           flutter pub get
 
       - name: Build APK
         run: |
+          set -e
           cd "$PROJECT_DIR"
+
           flutter build apk --release
-          cp build/app/outputs/flutter-apk/app-release.apk "$GITHUB_WORKSPACE/Masari-App.apk"
+
+          cp build/app/outputs/flutter-apk/app-release.apk \
+            "$GITHUB_WORKSPACE/Masari-App.apk"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
@@ -64,4 +145,3 @@ jobs:
           name: Masari-App-APK
           path: Masari-App.apk
           if-no-files-found: error
-          
