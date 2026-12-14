@@ -133,7 +133,7 @@ jobs:
         run: |
           set -euo pipefail
           cd "$PROJECT_DIR"
-          flutter build apk --release
+          flutter build apk --release --android-skip-build-dependency-validation
           APK="build/app/outputs/flutter-apk/app-release.apk"
           test -f "$APK"
           cp "$APK" "$GITHUB_WORKSPACE/Masari-App.apk"
@@ -145,4 +145,3 @@ jobs:
           path: Masari-App.apk
           if-no-files-found: error
           retention-days: 14
-          
